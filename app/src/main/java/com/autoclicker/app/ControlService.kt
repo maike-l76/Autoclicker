@@ -81,6 +81,8 @@ class ControlService : Service() {
     private var selView: SelectionView? = null
     private var infoView: TextView? = null
     private var nameInput: EditText? = null
+    private var panelWm: WindowManager? = null
+    private var overlayWmRef: WindowManager? = null
 
     // Scan + selection state
     private var lastItems: List<OcrItem> = emptyList()
@@ -142,7 +144,7 @@ class ControlService : Service() {
         autoOn = false
         running = false
         removeOverlay()
-        panel?.let { p -> try { wm.removeView(p) } catch (e: Exception) { } }
+        panel?.let { p -> try { (panelWm ?: wm).removeView(p) } catch (e: Exception) { } }
         panel = null
         teardownProjection()
         lastFrame = null
@@ -284,6 +286,19 @@ class ControlService : Service() {
         panelStatus?.text = msg
     }
 
+    /**
+     * Accessibility overlays sit above other apps' floating windows, so use the
+     * accessibility service's WindowManager when it is connected.
+     */
+    private fun overlayWm(): WindowManager =
+        ClickAccessibilityService.instance?.getSystemService(WindowManager::class.java) ?: wm
+
+    private fun overlayType(): Int =
+        if (ClickAccessibilityService.instance != null)
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+        else
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+
     private fun setPanelVisible(visible: Boolean) {
         panel?.visibility = if (visible) View.VISIBLE else View.INVISIBLE
     }
@@ -315,7 +330,7 @@ class ControlService : Service() {
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            overlayType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
@@ -339,13 +354,15 @@ class ControlService : Service() {
                 MotionEvent.ACTION_MOVE -> {
                     lp.x = startX + (e.rawX - touchX).toInt()
                     lp.y = startY + (e.rawY - touchY).toInt()
-                    wm.updateViewLayout(p, lp)
+                    (panelWm ?: wm).updateViewLayout(p, lp)
                 }
             }
             true
         }
 
-        wm.addView(p, lp)
+        val w = overlayWm()
+        panelWm = w
+        w.addView(p, lp)
         panel = p
     }
 
@@ -450,16 +467,18 @@ class ControlService : Service() {
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            overlayType(),
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         )
-        wm.addView(root, lp)
+        val w = overlayWm()
+        overlayWmRef = w
+        w.addView(root, lp)
         overlay = root
     }
 
     private fun removeOverlay() {
-        overlay?.let { v -> try { wm.removeView(v) } catch (e: Exception) { } }
+        overlay?.let { v -> try { (overlayWmRef ?: wm).removeView(v) } catch (e: Exception) { } }
         overlay = null
         selView = null
         infoView = null
