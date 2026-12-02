@@ -43,6 +43,15 @@ Settings in the app:
 
 Targets can be enabled/disabled or deleted in the **Saved targets** list.
 
+### Text commands (floating panel)
+
+Type in the command box and tap **Run**:
+
+- `open Email`: takes a screenshot, finds the text "Email" on screen and taps it. It retries up to 4 times, about 1.2 s apart.
+- `close`: taps a visible **Close**, **Done**, **Cancel**, **X** or **×** button. If none is visible, it does nothing.
+
+Text must match what is on screen exactly (case does not matter). OCR is Latin only.
+
 ## Limitations (please read)
 
 - OCR is **Latin / English only** (ML Kit Latin model). Bengali text will not be recognised.

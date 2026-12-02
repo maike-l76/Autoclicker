@@ -82,6 +82,7 @@ class ControlService : Service() {
     private var infoView: TextView? = null
     private var nameInput: EditText? = null
     private var panelWm: WindowManager? = null
+    private var cmdInput: EditText? = null
     private var overlayWmRef: WindowManager? = null
 
     // Scan + selection state
@@ -327,6 +328,19 @@ class ControlService : Service() {
             btn("■ Stop") { stopAuto("Stopped") }
         ))
 
+        val cmd = EditText(this).apply {
+            hint = "open Email  /  close"
+            setTextColor(Color.WHITE)
+            setHintTextColor(0xFF888888.toInt())
+            textSize = 13f
+            isSingleLine = true
+        }
+        cmdInput = cmd
+        p.addView(cmd)
+        p.addView(row(
+            btn("Run") { runCommand(cmd.text.toString()) }
+        ))
+
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -360,10 +374,94 @@ class ControlService : Service() {
             true
         }
 
+        cmd.setOnFocusChangeListener { _, hasFocus ->
+            lp.flags = if (hasFocus) {
+                lp.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+            } else {
+                lp.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+            }
+            try { (panelWm ?: wm).updateViewLayout(p, lp) } catch (e: Exception) { }
+        }
+
         val w = overlayWm()
         panelWm = w
         w.addView(p, lp)
         panel = p
+    }
+
+    // ---------------------------------------------------------------- commands
+
+    private val closeWords = setOf("close", "done", "cancel", "x", "×", "✕", "✖", "close window")
+
+    /** Text command entered in the panel: "open <name>" or "close". */
+    private fun runCommand(raw: String) {
+        cmdInput?.clearFocus()
+        val cmd = raw.trim().lowercase()
+        when {
+            cmd.isEmpty() -> setStatus("Type a command: open <name> or close")
+            cmd.startsWith("open ") -> openByName(cmd.removePrefix("open ").trim(), tries = 4)
+            cmd == "close" || cmd == "close window" -> closeWindow()
+            else -> setStatus("Unknown command. Use: open <name> or close")
+        }
+    }
+
+    /** Takes a screenshot with the panel hidden, runs OCR, and passes the first match to [cb]. */
+    private fun findOnScreen(match: (String) -> Boolean, cb: (OcrItem?) -> Unit) {
+        if (reader == null) {
+            setStatus("Start the panel from the app first")
+            return
+        }
+        setPanelVisible(false)
+        capture { bmp ->
+            setPanelVisible(true)
+            if (bmp == null) {
+                setStatus("Capture failed")
+                return@capture
+            }
+            recognize(bmp) { items ->
+                cb(items.firstOrNull { match(it.text.trim().lowercase()) })
+            }
+        }
+    }
+
+    private fun tapItem(item: OcrItem) {
+        val svc = ClickAccessibilityService.instance
+        if (svc == null) {
+            setStatus("Enable accessibility service in the app")
+            return
+        }
+        svc.tap(item.rect.exactCenterX(), item.rect.exactCenterY())
+    }
+
+    private fun openByName(name: String, tries: Int) {
+        if (name.isEmpty()) {
+            setStatus("Write the name after open, e.g. open Email")
+            return
+        }
+        setStatus("Looking for \"$name\"…")
+        findOnScreen({ it.contains(name) }) { item ->
+            if (item != null) {
+                tapItem(item)
+                setStatus("Opened $name")
+            } else if (tries > 1) {
+                main.postDelayed({ openByName(name, tries - 1) }, 1200)
+            } else {
+                setStatus("\"$name\" not found on screen")
+            }
+        }
+    }
+
+    /** Taps a visible close/done button. If none is visible, does nothing. */
+    private fun closeWindow() {
+        setStatus("Looking for a close button…")
+        findOnScreen({ it in closeWords }) { item ->
+            if (item != null) {
+                tapItem(item)
+                setStatus("Closed")
+            } else {
+                setStatus("No visible close button")
+            }
+        }
     }
 
     // ---------------------------------------------------------------- scan & select
